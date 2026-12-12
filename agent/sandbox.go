@@ -111,7 +111,10 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 		ScopeCIDRs:   info.ScopeCIDRs,
 	}
 	resp, err := ex.Runner.Exec(ctx, info.TaskID, req)
-	if err != nil && sandbox.IsUnavailable(err) && ex.OnUnavailable != nil {
+	// A done caller ctx (per-intent deadline or cancel) also surfaces as
+	// ErrRunnerUnavailable from the client, but it is not a runner outage:
+	// pausing the task here turned every intent budget expiry into a task pause.
+	if err != nil && ctx.Err() == nil && sandbox.IsUnavailable(err) && ex.OnUnavailable != nil {
 		ex.OnUnavailable(info.TaskID, err)
 	}
 	return resp, err

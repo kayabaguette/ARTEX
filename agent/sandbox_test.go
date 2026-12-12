@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -68,5 +70,47 @@ func TestSandboxWebFetchBlocksNonScopeIP(t *testing.T) {
 	}
 	if resOK.IsError || !strings.Contains(resOK.Flatten(), "LOCAL_CANARY_BODY") {
 		t.Fatalf("expected scoped WebFetch to succeed, got isError=%v text=%q", resOK.IsError, resOK.Flatten())
+	}
+}
+
+type fakeUnavailableRunner struct{}
+
+func (fakeUnavailableRunner) Exec(context.Context, string, sandbox.ExecRequest) (sandbox.ExecResponse, error) {
+	return sandbox.ExecResponse{}, fmt.Errorf("%w: context deadline exceeded", sandbox.ErrRunnerUnavailable)
+}
+
+func TestExecInSandboxOnUnavailableCtxDone(t *testing.T) {
+	prev := CurrentSandboxExecutor()
+	t.Cleanup(func() { SetSandboxExecutor(prev) })
+
+	for _, tc := range []struct {
+		name      string
+		expire    bool
+		wantCalls int
+	}{
+		{"caller ctx done does not pause", true, 0},
+		{"live ctx runner outage notifies", false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			SetSandboxExecutor(&SandboxExecutor{
+				Mode:          sandbox.ModeRequired,
+				Runner:        fakeUnavailableRunner{},
+				OnUnavailable: func(string, error) { calls++ },
+			})
+			ctx := WithSandboxRunInfo(context.Background(), SandboxRunInfo{TaskID: "t1"})
+			if tc.expire {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			_, err := ExecInSandbox(ctx, []string{"true"}, "", 1000, nil)
+			if !errors.Is(err, sandbox.ErrRunnerUnavailable) {
+				t.Fatalf("err = %v, want ErrRunnerUnavailable", err)
+			}
+			if calls != tc.wantCalls {
+				t.Fatalf("OnUnavailable calls = %d, want %d", calls, tc.wantCalls)
+			}
+		})
 	}
 }
