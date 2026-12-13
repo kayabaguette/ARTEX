@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Fixed
 
 - **`start.sh` stops during a crash backoff**: a SIGTERM or SIGINT that arrived while the supervisor slept before a restart was handled only after the sleep, and the loop then started `artex` again and waited on it, so `docker stop` waited out its grace period and SIGKILLed a freshly started server. The backoff sleep can now be interrupted, and the loop checks for a pending stop before each launch. `scripts/test-start-sh.sh` covers it in CI.
+- **An intent hitting its run budget no longer pauses the whole task**: when a worker's per-intent deadline (`agents.run_seconds`, 1200 s by default) expired during a sandboxed `Bash` call, the runner HTTP client reported the cancelled request as `ErrRunnerUnavailable`, and `ExecInSandbox` called `OnUnavailable`, which paused the task as `paused_by_orchestrator`. The task stayed paused until an operator resumed it or its deadline passed. `ExecInSandbox` now notifies only when the caller context is still live, so only a real runner outage pauses the task. `TestExecInSandboxOnUnavailableCtxDone` covers both cases.
 
 ## [0.7.1] - 2026-12-01
 
